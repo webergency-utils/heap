@@ -12,6 +12,7 @@ export default class Heap<T, I = T>
     protected get_id  : IdGetter<T, I>;
     protected sorted  : boolean = true;
     protected updated = new Set<T>();
+    #full_sort        : boolean = false;
 
     constructor( comparator?: Comparator<T>, id_getter?: IdGetter<T, I> )
     {
@@ -20,11 +21,14 @@ export default class Heap<T, I = T>
         this.get_id = id_getter ?? DEFAULT_ID_GETTER;
     }
 
-    static from<T, I = T>( container: Iterable<T> | Map<any, T>, comparator?: Comparator<T>, id_getter?: IdGetter<T, I> ): Heap<T, I>
+    static from<T, I = T>( container: ReadonlyMap<any, T>, comparator?: Comparator<T>, id_getter?: IdGetter<T, I> ): Heap<T, I>;
+    static from<T, I = T>( container: Iterable<T>, comparator?: Comparator<T>, id_getter?: IdGetter<T, I> ): Heap<T, I>;
+    static from<T, I = T>( container: Iterable<T> | ReadonlyMap<any, T>, comparator?: Comparator<T>, id_getter?: IdGetter<T, I> ): Heap<T, I>;
+    static from<T, I = T>( container: Iterable<T> | ReadonlyMap<any, T>, comparator?: Comparator<T>, id_getter?: IdGetter<T, I> ): Heap<T, I>
     {
         const heap = new Heap<T, I>( comparator, id_getter );
 
-        heap.data = Array.from( container instanceof Map ? container.values() : container );
+        heap.data = Array.from(( container instanceof Map ? container.values() : container ) as Iterable<T> );
 
         for( let i = ( heap.data.length - 2 ) >> 1; i >= 0; --i )
         {
@@ -50,7 +54,7 @@ export default class Heap<T, I = T>
                 const pi = ( i - 1 ) >> 1;
                 const parent = data[pi];
 
-                if( compare( item, parent ) >= 0 ){ break }
+                if( !( compare( item, parent ) < 0 )){ break }
 
                 data[i] = parent;
                 index.set( get_id( parent ), i );
@@ -67,7 +71,7 @@ export default class Heap<T, I = T>
                 const pi = ( i - 1 ) >> 1;
                 const parent = data[pi];
 
-                if( compare( item, parent ) >= 0 ){ break }
+                if( !( compare( item, parent ) < 0 )){ break }
 
                 data[i] = parent;
                 i = pi;
@@ -95,7 +99,7 @@ export default class Heap<T, I = T>
 
         let child = data[ci];
 
-        if( compare( child, item ) >= 0 ){ return }
+        if( !( compare( child, item ) < 0 )){ return }
 
         if( this.index )
         {
@@ -186,11 +190,41 @@ export default class Heap<T, I = T>
             {
                 if( !this.index ){ this.reindex() }
 
-                return this.index!.get( this.get_id( item ));
+                const idx = this.index!.get( this.get_id( item ));
+
+                if( idx !== undefined && this.index!.size < this.data.length && this.data[idx] !== item )
+                {
+                    const refIdx = this.data.indexOf( item );
+
+                    if( refIdx !== -1 ){ return refIdx }
+                }
+
+                return idx;
             }
         }
 
         return undefined;
+    }
+
+    #check_flush(): void
+    {
+        if( this.updated.size > Math.max( 10, this.data.length * 0.1 ))
+        {
+            this.sort_updated();
+        }
+    }
+
+    #heapify(): void
+    {
+        if( this.index && this.index.size < this.data.length )
+        {
+            this.index = undefined;
+        }
+
+        for( let i = ( this.data.length - 2 ) >> 1; i >= 0; --i )
+        {
+            this.sift_down( i );
+        }
     }
 
     public get size(): number
@@ -233,15 +267,22 @@ export default class Heap<T, I = T>
         {
             if( this.index )
             {
-                this.index.set( this.get_id( item ), i );
+                const id = this.get_id( item );
+
+                if( this.index.has( id ) || this.index.size < i )
+                {
+                    this.#full_sort = true;
+                }
+
+                this.index.set( id, i );
+            }
+            else if( this.updated.has( item ))
+            {
+                this.#full_sort = true;
             }
 
             this.updated.add( item );
-
-            if( this.updated.size > Math.max( 10, this.data.length * 0.1 ))
-            {
-                this.sort_updated();
-            }
+            this.#check_flush();
         }
 
         return this;
@@ -279,14 +320,43 @@ export default class Heap<T, I = T>
             }
             else
             {
-                if( this.index )
-                {
-                    this.index.delete( this.get_id( last ));
-                }
+                this.index = undefined;
 
                 return last;
             }
         }
+
+        return undefined;
+    }
+
+    public replace( item: T ): T | undefined
+    {
+        if( this.data.length )
+        {
+            if( !this.sorted ){ this.sort_updated() }
+
+            const top = this.data[0];
+            this.data[0] = item;
+
+            if( this.index )
+            {
+                if( this.index.size < this.data.length )
+                {
+                    this.index = undefined;
+                }
+                else
+                {
+                    this.index.delete( this.get_id( top ));
+                    this.index.set( this.get_id( item ), 0 );
+                }
+            }
+
+            this.sift_down( 0 );
+
+            return top;
+        }
+
+        this.push( item );
 
         return undefined;
     }
@@ -330,6 +400,11 @@ export default class Heap<T, I = T>
         return this.values();
     }
 
+    public toArray(): T[]
+    {
+        return [ ...this.data ].sort( this.compare );
+    }
+
     public update( item: T ): boolean
     {
         const i = this.get_item_index( item );
@@ -342,13 +417,14 @@ export default class Heap<T, I = T>
                 this.data[i] = item;
             }
 
+            if( this.index && this.index.size < this.data.length )
+            {
+                this.#full_sort = true;
+            }
+
             this.sorted = false;
             this.updated.add( item );
-
-            if( this.updated.size > Math.max( 10, this.data.length * 0.1 ))
-            {
-                this.sort_updated();
-            }
+            this.#check_flush();
 
             return true;
         }
@@ -366,7 +442,7 @@ export default class Heap<T, I = T>
             {
                 const target = this.data[i];
 
-                if( !this.sorted )
+                if( !this.sorted && !this.#full_sort )
                 {
                     this.updated.delete( target );
                     this.updated.delete( item );
@@ -385,11 +461,23 @@ export default class Heap<T, I = T>
                 {
                     const last = this.data.pop()!;
 
+                    if( this.data.length === 0 )
+                    {
+                        this.index = undefined;
+                        this.sorted = true;
+                        this.#full_sort = false;
+                        this.updated.clear();
+
+                        return true;
+                    }
+
                     if( this.index )
                     {
                         if( this.index.size < this.data.length + 1 )
                         {
                             this.index = undefined;
+
+                            if( !this.sorted ){ this.#full_sort = true }
                         }
                         else
                         {
@@ -413,11 +501,7 @@ export default class Heap<T, I = T>
                         else
                         {
                             this.updated.add( last );
-
-                            if( this.updated.size > Math.max( 10, this.data.length * 0.1 ))
-                            {
-                                this.sort_updated();
-                            }
+                            this.#check_flush();
                         }
                     }
                 }
@@ -434,6 +518,7 @@ export default class Heap<T, I = T>
         this.data = [];
         this.index = undefined;
         this.sorted = true;
+        this.#full_sort = false;
         this.updated.clear();
 
         return this;
@@ -450,6 +535,7 @@ export default class Heap<T, I = T>
         }
 
         heap.sorted = this.sorted;
+        heap.#full_sort = this.#full_sort;
         heap.updated = new Set( this.updated );
 
         return heap;
@@ -457,7 +543,11 @@ export default class Heap<T, I = T>
 
     protected sort_updated(): void
     {
-        if( this.updated.size === 1 )
+        if( this.#full_sort )
+        {
+            this.#heapify();
+        }
+        else if( this.updated.size === 1 )
         {
             const item = this.updated.values().next().value!;
             const idx = this.get_item_index( item )!;
@@ -498,36 +588,24 @@ export default class Heap<T, I = T>
         }
         else
         {
-            if( this.index && this.index.size < this.data.length )
-            {
-                this.index = undefined;
-            }
-
-            for( let i = ( this.data.length - 2 ) >> 1; i >= 0; --i )
-            {
-                this.sift_down( i );
-            }
+            this.#heapify();
         }
 
         this.sorted = true;
+        this.#full_sort = false;
         this.updated.clear();
     }
 
     public sort(): this
     {
-        if( this.index && this.index.size < this.data.length )
-        {
-            this.index = undefined;
-        }
-
-        for( let i = ( this.data.length - 2 ) >> 1; i >= 0; --i )
-        {
-            this.sift_down( i );
-        }
+        this.#heapify();
 
         this.sorted = true;
+        this.#full_sort = false;
         this.updated.clear();
 
         return this;
     }
 }
+
+export { Heap };

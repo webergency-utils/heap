@@ -16,6 +16,8 @@ A high-performance, type-safe Binary Heap implementation for TypeScript and Node
 
 ```typescript
 import Heap from '@webergency-utils/heap';
+// Named export is also available:
+// import { Heap } from '@webergency-utils/heap';
 
 interface Task {
   id: string;
@@ -55,7 +57,7 @@ Install the package via npm:
 npm install @webergency-utils/heap
 ```
 
-No external peer dependencies, configuration, or environment variables are required.
+Requires Node.js `>= 20`. No external peer dependencies, configuration, or environment variables are required.
 
 ## Architecture & Internals
 
@@ -67,14 +69,14 @@ To overcome the traditional $O(n)$ search complexity of heaps, `Heap` maintains 
 - $O(1)$ lookups via `get(id)` and `has(id)`.
 - $O(\log n)$ updates via `update(item)` and deletions via `delete(item)` of arbitrary elements.
 
-The map index is lazily initialized when retrieval/modification methods are called for the first time.
+The map index is lazily initialized when retrieval/modification methods are called for the first time. Unique IDs are recommended for $O(1)$ indexed operations; if duplicate IDs are present, `Heap` falls back to reference matching and full heapification when needed to keep heap invariants intact.
 
 ### Lazy Updates
 
 When elements are modified in-place externally and updated via `update(item)`, sifting is deferred:
 1. The heap flags itself as unsorted and inserts the item into an internal `updated` set.
 2. If multiple items are updated sequentially, no immediate sorting occurs.
-3. Sorting/sifting is performed lazily when `top()` or `pop()` is called, or when the count of updated items exceeds `10` and `10%` of the total heap size.
+3. Sorting/sifting is performed lazily when `top()`, `pop()`, or `sort()` is called, or when `update()`, `push()`, or `delete()` observes that the count of updated items exceeds `Math.max(10, size * 0.1)`.
 
 This makes batch updates of properties highly efficient by avoiding duplicate sifts.
 
@@ -86,6 +88,7 @@ This makes batch updates of properties highly efficient by avoiding duplicate si
 - **top() / peek()**: Retrieve the root element without removing it.
 - **push(item)**: Insert an element into the heap.
 - **pop()**: Remove and return the root element.
+- **replace(item)**: Replace the root element in a single sift and return the previous root.
 - **get(id)**: Retrieve an element by its unique identifier.
 - **has(id)**: Verify if an element exists by its ID.
 - **update(item)**: Submit an updated element for deferred sorting.
@@ -94,6 +97,7 @@ This makes batch updates of properties highly efficient by avoiding duplicate si
 - **clone()**: Create a shallow copy of the heap.
 - **sort()**: Explicitly trigger heap-sorting of elements in-place.
 - **values() / [Symbol.iterator]()**: Return an iterator over the underlying data array.
+- **toArray()**: Return a sorted, non-destructive shallow copy of all elements.
 
 ## API Reference
 
@@ -136,7 +140,7 @@ const maxHeap = new Heap<{ id: string; val: number }, string>(
 
 ```typescript
 static from<T, I = T>(
-  container: Iterable<T> | Map<any, T>,
+  container: Iterable<T> | ReadonlyMap<any, T>,
   comparator?: Comparator<T>,
   id_getter?: IdGetter<T, I>
 ): Heap<T, I>
@@ -214,6 +218,24 @@ Removes and returns the root element (the minimum element in a min-heap or maxim
 
 ```typescript
 const lowest = heap.pop();
+```
+
+##### replace
+
+```typescript
+replace(item: T): T | undefined
+```
+
+Replaces the root element with `item` and restores the heap invariant in a single `sift_down` pass (more efficient than calling `pop()` followed by `push()`). If the heap is empty, `item` is pushed and `undefined` is returned. Pending lazy updates are flushed first.
+
+- **Parameters**:
+  - `item`: The replacement element to insert.
+- **Returns**: The previous root element, or `undefined` if the heap was empty.
+
+##### Example
+
+```typescript
+const previous = heap.replace(nextTask);
 ```
 
 ##### top / peek
@@ -344,6 +366,16 @@ for (const item of heap) {
   console.log(item);
 }
 ```
+
+##### toArray
+
+```typescript
+toArray(): T[]
+```
+
+Returns a new array containing all elements sorted according to the heap's comparator without mutating the heap. Unlike `values()` and `[Symbol.iterator]()`, the returned array is guaranteed to be in sorted order (even if lazy updates are pending).
+
+- **Returns**: A sorted shallow copy of the heap's elements.
 
 ## Maintenance
 

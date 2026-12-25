@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import Heap from '../heap';
+import Heap, { Heap as NamedHeap } from '../heap';
 
 interface Item
 {
@@ -600,5 +600,368 @@ describe( 'Heap tests', () =>
                 lastPriority = poppedItem.priority;
             }
         }
+    });
+
+    test( 'should export Heap as both default and named export', () =>
+    {
+        // Arrange & Act
+        const heap = new NamedHeap<number>();
+        heap.push( 2 ).push( 1 );
+
+        // Assert
+        expect( NamedHeap ).toBe( Heap );
+        expect( heap.pop()).toBe( 1 );
+        expect( heap.pop()).toBe( 2 );
+    });
+
+    test( 'should preserve heap invariants when pushing duplicates while unsorted and cloning', () =>
+    {
+        // Arrange
+        const heap = new Heap<number>();
+        heap.push( 10 ).push( 20 ).push( 30 ).push( 40 );
+        heap.update( 10 );
+
+        // Act
+        heap.push( 10 );
+        const cloned = heap.clone();
+        heap.top();
+        heap.push( 50 );
+
+        const drained: number[] = [];
+
+        while( heap.size > 0 )
+        {
+            drained.push( heap.pop()! );
+        }
+
+        const clonedDrained: number[] = [];
+
+        while( cloned.size > 0 )
+        {
+            clonedDrained.push( cloned.pop()! );
+        }
+
+        // Assert
+        expect( drained ).toStrictEqual([ 10, 10, 20, 30, 40, 50 ]);
+        expect( clonedDrained ).toStrictEqual([ 10, 10, 20, 30, 40 ]);
+    });
+
+    test( 'should reset state cleanly when deleting all items while full sort is pending', () =>
+    {
+        // Arrange
+        const heap = new Heap<number>();
+        heap.push( 10 ).push( 20 );
+        heap.update( 10 );
+        heap.push( 10 );
+
+        // Act
+        expect( heap.delete( 20 )).toBe( true );
+        expect( heap.delete( 10 )).toBe( true );
+        expect( heap.delete( 10 )).toBe( true );
+
+        // Assert
+        expect( heap.isEmpty ).toBe( true );
+        expect( heap.size ).toBe( 0 );
+        expect(( heap as any ).index ).toBeUndefined();
+
+        heap.push( 3 ).push( 1 );
+        expect( heap.top()).toBe( 1 );
+    });
+
+    test( 'should mark full sort when pushing duplicate or unindexed-overflow IDs while unsorted', () =>
+    {
+        // Arrange: duplicate ID pushed while index is active and unsorted
+        const dupPushHeap = new Heap<Item, string>(
+            ( a, b ) => a.val - b.val,
+            ( item ) => item.id
+        );
+        const r1 = { id : 'r', val : 10 };
+        const a1 = { id : 'a', val : 20 };
+        dupPushHeap.push( r1 ).push( a1 );
+        expect( dupPushHeap.has( 'a' )).toBe( true );
+
+        // Act
+        a1.val = 5;
+        dupPushHeap.update( a1 );
+        dupPushHeap.push({ id : 'a', val : 1 });
+
+        // Assert
+        expect( dupPushHeap.pop()!.val ).toBe( 1 );
+        expect( dupPushHeap.pop()!.val ).toBe( 5 );
+        expect( dupPushHeap.pop()!.val ).toBe( 10 );
+
+        // Arrange: new ID pushed while index.size < data.length and unsorted
+        const overflowHeap = new Heap<Item, string>(
+            ( a, b ) => a.val - b.val,
+            ( item ) => item.id
+        );
+        const r2 = { id : 'r', val : 10 };
+        const x1 = { id : 'x', val : 20 };
+        const x2 = { id : 'x', val : 30 };
+        overflowHeap.push( r2 ).push( x1 ).push( x2 );
+        expect( overflowHeap.has( 'r' )).toBe( true );
+
+        // Act
+        r2.val = 40;
+        overflowHeap.update( r2 );
+        overflowHeap.push({ id : 'new', val : 0 });
+
+        const drained: number[] = [];
+
+        while( overflowHeap.size > 0 )
+        {
+            drained.push( overflowHeap.pop()!.val );
+        }
+
+        // Assert
+        expect( drained ).toStrictEqual([ 0, 20, 30, 40 ]);
+    });
+
+    test( 'should keep heap sorted when deleting duplicate-ID item while unsorted', () =>
+    {
+        // Arrange
+        const heap = new Heap<number>();
+        heap.push( 1 ).push( 5 ).push( 5 ).push( 10 );
+        heap.update( 1 );
+
+        // Act
+        expect( heap.delete( 5 )).toBe( true );
+
+        const drained: number[] = [];
+
+        while( heap.size > 0 )
+        {
+            drained.push( heap.pop()! );
+        }
+
+        // Assert
+        expect( drained ).toStrictEqual([ 1, 5, 10 ]);
+    });
+
+    test( 'should update and delete the matching reference when duplicate ID objects exist', () =>
+    {
+        // Arrange
+        const heap = new Heap<Item, string>(
+            ( a, b ) => a.val - b.val,
+            ( item ) => item.id
+        );
+        const r = { id : 'r', val : 1 };
+        const a = { id : 'x', val : 10 };
+        const b = { id : 'x', val : 20 };
+        heap.push( r ).push( a ).push( b );
+
+        // Act: update `a` in place without overwriting `b`
+        a.val = 5;
+        expect( heap.update( a )).toBe( true );
+        const itemsAfterUpdate = Array.from( heap );
+
+        // Assert
+        expect( itemsAfterUpdate ).toContain( b );
+        expect( itemsAfterUpdate.filter(( item ) => item === a ).length ).toBe( 1 );
+
+        // Act: replacement object sharing duplicate ID (not present by reference)
+        const replacement = { id : 'x', val : 15 };
+        expect( heap.update( replacement )).toBe( true );
+
+        // Act: delete `a` while leaving `replacement` intact
+        expect( heap.delete( a )).toBe( true );
+        const remaining = Array.from( heap );
+
+        // Assert
+        expect( remaining ).not.toContain( a );
+        expect( remaining ).toContain( replacement );
+
+        const poppedVals: number[] = [];
+
+        while( heap.size > 0 )
+        {
+            poppedVals.push( heap.pop()!.val );
+        }
+
+        expect( poppedVals ).toStrictEqual([ 1, 15 ]);
+    });
+
+    test( 'should not promote or swap items when comparator returns NaN', () =>
+    {
+        // Arrange
+        const cmp = ( a: number, b: number ) => a - b;
+        const unindexed = new Heap<number>( cmp );
+        unindexed.push( 1 ).push( 2 ).push( 3 );
+
+        // Act
+        unindexed.push( NaN );
+
+        // Assert
+        expect( unindexed.top()).toBe( 1 );
+
+        // Arrange: indexed sift_up
+        const indexed = new Heap<number>( cmp );
+        indexed.push( 1 ).push( 2 ).push( 3 );
+        expect( indexed.has( 1 )).toBe( true );
+
+        // Act
+        indexed.push( NaN );
+
+        // Assert
+        expect( indexed.top()).toBe( 1 );
+
+        // Arrange & Act: sift_down in Heap.from should not perform spurious swap
+        const fromHeap = Heap.from([ NaN, 1, 2, 3 ], cmp );
+
+        // Assert
+        expect( Array.from( fromHeap )).toStrictEqual([ NaN, 1, 2, 3 ]);
+    });
+
+    test( 'should infer and import ReadonlyMap and Iterable|Map unions in Heap.from()', () =>
+    {
+        // Arrange
+        const rmap: ReadonlyMap<string, number> = new Map([
+            [ 'a', 30 ],
+            [ 'b', 10 ],
+            [ 'c', 20 ]
+        ]);
+        const unionContainer: Iterable<number> | Map<string, number> = new Map([
+            [ 'x', 2 ],
+            [ 'y', 1 ]
+        ]);
+
+        // Act
+        const fromReadonly = Heap.from( rmap );
+        const fromUnion = Heap.from( unionContainer );
+
+        // Assert
+        expect( fromReadonly.pop()).toBe( 10 );
+        expect( fromReadonly.pop()).toBe( 20 );
+        expect( fromReadonly.pop()).toBe( 30 );
+        expect( fromUnion.pop()).toBe( 1 );
+        expect( fromUnion.pop()).toBe( 2 );
+    });
+
+    test( 'should release internal index when pop() drains heap to empty', () =>
+    {
+        // Arrange
+        const heap = new Heap<number>();
+        heap.push( 2 ).push( 1 );
+        expect( heap.has( 1 )).toBe( true );
+        expect(( heap as any ).index ).toBeInstanceOf( Map );
+
+        // Act
+        expect( heap.pop()).toBe( 1 );
+        expect( heap.pop()).toBe( 2 );
+
+        // Assert
+        expect(( heap as any ).index ).toBeUndefined();
+
+        heap.push( 5 ).push( 3 );
+        expect(( heap as any ).index ).toBeUndefined();
+        expect( heap.pop()).toBe( 3 );
+    });
+
+    test( 'should replace root item in a single sift across empty, unindexed, unsorted, and indexed heaps', () =>
+    {
+        // Arrange & Act: empty heap
+        const emptyHeap = new Heap<number>();
+        const emptyResult = emptyHeap.replace( 42 );
+
+        // Assert
+        expect( emptyResult ).toBeUndefined();
+        expect( emptyHeap.size ).toBe( 1 );
+        expect( emptyHeap.top()).toBe( 42 );
+
+        // Arrange & Act: single-element unindexed heap
+        const singleHeap = new Heap<number>();
+        singleHeap.push( 10 );
+
+        // Assert
+        expect( singleHeap.replace( 20 )).toBe( 10 );
+        expect( singleHeap.size ).toBe( 1 );
+        expect( singleHeap.top()).toBe( 20 );
+
+        // Arrange & Act: multi-element unindexed heap (sift down and stay at root)
+        const multiHeap = Heap.from([ 1, 5, 10, 15, 20 ]);
+        expect( multiHeap.replace( 12 )).toBe( 1 );
+        expect( multiHeap.top()).toBe( 5 );
+        expect( multiHeap.replace( 2 )).toBe( 5 );
+        expect( multiHeap.top()).toBe( 2 );
+        expect( multiHeap.toArray()).toStrictEqual([ 2, 10, 12, 15, 20 ]);
+
+        // Arrange & Act: unsorted heap with pending lazy update
+        const unsortedHeap = new Heap<Item, string>(
+            ( a, b ) => a.val - b.val,
+            ( item ) => item.id
+        );
+        const u1 = { id : 'u1', val : 1 };
+        const u2 = { id : 'u2', val : 10 };
+        const u3 = { id : 'u3', val : 20 };
+        unsortedHeap.push( u1 ).push( u2 ).push( u3 );
+        u3.val = 0;
+        unsortedHeap.update( u3 );
+        const replacementU = { id : 'u4', val : 15 };
+        const replacedU = unsortedHeap.replace( replacementU );
+
+        // Assert
+        expect( replacedU ).toBe( u3 );
+        expect( unsortedHeap.has( 'u3' )).toBe( false );
+        expect( unsortedHeap.get( 'u4' )).toBe( replacementU );
+        expect( unsortedHeap.get( 'u1' )).toBe( u1 );
+        expect( unsortedHeap.get( 'u2' )).toBe( u2 );
+        expect( unsortedHeap.top()).toBe( u1 );
+
+        // Arrange & Act: replace with an item sharing the old root's ID
+        const sameIdReplacement = { id : 'u1', val : 25 };
+        expect( unsortedHeap.replace( sameIdReplacement )).toBe( u1 );
+
+        // Assert
+        expect( unsortedHeap.get( 'u1' )).toBe( sameIdReplacement );
+        expect( unsortedHeap.toArray().map(( item ) => item.val )).toStrictEqual([ 10, 15, 25 ]);
+
+        // Arrange & Act: active index containing duplicate IDs (invalidates index)
+        const dupHeap = new Heap<number>();
+        dupHeap.push( 1 ).push( 5 ).push( 5 ).push( 10 );
+        expect( dupHeap.has( 5 )).toBe( true );
+        expect( dupHeap.replace( 7 )).toBe( 1 );
+
+        // Assert
+        expect(( dupHeap as any ).index ).toBeUndefined();
+        expect( dupHeap.toArray()).toStrictEqual([ 5, 5, 7, 10 ]);
+    });
+
+    test( 'should return a sorted non-destructive copy from toArray()', () =>
+    {
+        // Arrange & Act: empty heap
+        const emptyHeap = new Heap<number>();
+
+        // Assert
+        expect( emptyHeap.toArray()).toStrictEqual([]);
+
+        // Arrange: min-heap with pending lazy update
+        const minHeap = new Heap<Item, string>(
+            ( a, b ) => a.val - b.val,
+            ( item ) => item.id
+        );
+        const a = { id : 'a', val : 10 };
+        const b = { id : 'b', val : 20 };
+        const c = { id : 'c', val : 30 };
+        minHeap.push( a ).push( b ).push( c );
+        c.val = 5;
+        minHeap.update( c );
+
+        // Act
+        const snapshot = minHeap.toArray();
+        snapshot.push({ id : 'extra', val : 999 });
+
+        // Assert
+        expect( snapshot.map(( item ) => item.val )).toStrictEqual([ 5, 10, 20, 999 ]);
+        expect( minHeap.size ).toBe( 3 );
+        expect( minHeap.pop()).toBe( c );
+        expect( minHeap.pop()).toBe( a );
+        expect( minHeap.pop()).toBe( b );
+
+        // Arrange & Act: max-heap
+        const maxHeap = Heap.from([ 3, 1, 4, 2 ], ( x, y ) => y - x );
+
+        // Assert
+        expect( maxHeap.toArray()).toStrictEqual([ 4, 3, 2, 1 ]);
+        expect( maxHeap.size ).toBe( 4 );
     });
 });
