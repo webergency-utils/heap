@@ -38,17 +38,22 @@ describe( 'Built ESM & CJS Dual Package Exports', () =>
         expect( namedHeap.pop()).toBe( 10 );
     });
 
-    it( 'requires dist/heap.cjs cleanly in Node.js CJS with default and named exports', () =>
+    it( 'requires dist/heap.cjs cleanly in Node.js CJS with direct, default, and named exports', () =>
     {
         // Arrange & Act
         const mod = requireCjs( distCjsPath );
+        const directHeap = new mod();
         const defaultHeap = new mod.default();
         const namedHeap = new mod.Heap();
+        directHeap.push( 300 ).push( 100 ).push( 200 );
         defaultHeap.push( 3 ).push( 1 ).push( 2 );
         namedHeap.push( 30 ).push( 10 ).push( 20 );
 
         // Assert
-        expect( mod.Heap ).toBe( mod.default );
+        expect( typeof mod ).toBe( 'function' );
+        expect( mod.default ).toBe( mod );
+        expect( mod.Heap ).toBe( mod );
+        expect( directHeap.pop()).toBe( 100 );
         expect( defaultHeap.pop()).toBe( 1 );
         expect( namedHeap.pop()).toBe( 10 );
     });
